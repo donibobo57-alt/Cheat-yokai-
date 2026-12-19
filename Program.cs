@@ -1,0 +1,273 @@
+using Microsoft.AspNetCore.Rewrite;
+using Microsoft.Extensions.FileProviders;
+using System.IO;
+using Puniemu.Src.Server.GameServer.Requests.DefaultHandler.Logic;
+using Puniemu.Src.Server.GameServer.Requests.GetL5IDStatus.Logic;
+using Puniemu.Src.Server.GameServer.Requests.CreateUser.Logic;
+using Puniemu.Src.Server.GameServer.Requests.Init.Logic;
+using Puniemu.Src.Server.GameServer.Requests.GetMaster.Logic;
+using Puniemu.Src.Server.L5ID.Requests.Active.Logic;
+using Puniemu.Src.Server.L5ID.Requests.CreateGDKey.Logic;
+using Puniemu.Src.Server.GameServer.Requests.GetGdkeyAccounts.Logic;
+using Puniemu.Src.Server.GameServer.Requests.UpdateProfile.Logic;
+using Puniemu.Src.Server.GameServer.Requests.DeleteUser.Logic;
+using Puniemu.Src.Server.GameServer.Requests.UserInfoRefresh.Logic;
+using Puniemu.Src.Server.GameServer.Requests.UserStageRanking.Logic;
+using Puniemu.Src.Server.GameServer.Requests.Login.Logic;
+using Puniemu.Src.Server.GameServer.Requests.BuyHitodama.Logic;
+using Puniemu.Src.Server.GameServer.Requests.InitBilling.Logic;
+using Puniemu.Src.Server.GameServer.Requests.GameStart.Logic;
+using Puniemu.Src.Server.GameServer.Requests.DeckEdit.Logic;
+using Puniemu.Src.Server.GameServer.Requests.UpdateTutorialFlag.Logic;
+using Puniemu.Src.Server.GameServer.Requests.GameEnd.Logic;
+using Puniemu.Src.Server.GameServer.Requests.Rename.Logic;
+using Puniemu.Src.Server.GameServer.Requests.GameUseItem.Logic;
+using Puniemu.Src.Server.GameServer.Requests.GameContinue.Logic;
+using Puniemu.Src.Server.GameServer.Requests.GameRetire.Logic;
+using Puniemu.Src.Server.GameServer.Requests.LoginStamp.Logic;
+using Puniemu.Src.Server.GameServer.Requests.InitGacha.Logic;
+using Puniemu.Src.Server.GameServer.Requests.ExecuteGacha.Logic;
+using Puniemu.Src.Server.GameServer.Requests.InitCollectMenu.Logic;
+using Puniemu.Src.Server.GameServer.Requests.Friend.Logic;
+using Puniemu.Src.Server.GameServer.Requests.FriendRequest.Logic;
+using Puniemu.Src.Server.GameServer.Requests.FriendSearch.Logic;
+using Puniemu.Src.Server.GameServer.Requests.FriendRequestDelete.Logic;
+using Puniemu.Src.Server.GameServer.Requests.InitGoku.Logic;
+using Puniemu.Src.Server.GameServer.Requests.UpdateGokuStory.Logic;
+using Puniemu.Src.Server.GameServer.Requests.UpdateGokuMenu.Logic;
+using Puniemu.Src.Server.GameServer.Requests.InitCrystal.Logic;
+using Puniemu.Src.Server.GameServer.Requests.UpdateCrystalMenu.Logic;
+using Puniemu.Src.Server.GameServer.Requests.FriendDelete.Logic;
+using Puniemu.Src.Server.GameServer.Requests.GetPresentBox.Logic;
+using Puniemu.Src.Server.GameServer.Requests.WebNoticeBannerPage.Logic;
+using Puniemu.Src.Server.GameServer.Requests.WebViewPage.Logic;
+
+
+using Puniemu.Src.Server.Admin;
+using Puniemu.Src.Utils.GeneralUtils;
+using Puniemu.Src.Server.GameServer.Requests.FriendRequestAccept.Logic;
+using Puniemu.Src.Server.GameServer.Requests.GetRanking.Logic;
+
+namespace Puniemu.Src;
+class Program
+{
+    static void Main(string[] args)
+    {
+        var builder = WebApplication.CreateBuilder(args);
+
+        //Add the config to DataManager so it can be used globally
+        DataManager.Logic.DataManager.StaticInit(builder.Configuration);
+
+        var app = builder.Build();
+        
+        app.UseStaticFiles(new StaticFileOptions
+        {
+            FileProvider = new PhysicalFileProvider(Path.Combine(app.Environment.ContentRootPath, "Web")),
+            RequestPath = "/Web"
+        });
+
+
+        //Rewrite to redirect mainly all .NHN requests to .NHN/, as ASP.NET Core thinks it's static serving otherwise or something
+        //second rewrite is in case it's for example /////////////////////init.nhn it makes it /init.nhn
+        var rewriteOptions = new RewriteOptions()
+              .AddRewrite(@"^/+(.+)$", "/$1", skipRemainingRules: false)
+              .AddRewrite(@"(.*\..*)$", "$1/", skipRemainingRules: true);
+
+
+        app.UseRewriter(rewriteOptions);
+
+        //Init database connection
+        UserDataManager.Logic.UserDataManager.Initialize();
+
+        app.UseHttpsRedirection();
+        //Assign handlers
+        AssignL5IDHandlers(app);
+        AssignGameServerHandlers(app);
+        app.MapPost("/admin/setUserData", AdminHandler.HandleSetUserDataAsync);
+        AssignDefault(app);
+        app.Run();
+    }
+
+    static void AssignL5IDHandlers(WebApplication app)
+    {
+        const string L5ID_BASE = "/l5id/api/v1/";
+        app.MapGet(L5ID_BASE+"active/", async ctx =>
+        {
+            await ActiveHandler.HandleAsync(ctx);
+        });
+        app.MapGet(L5ID_BASE + "create_gdkey/", async ctx =>
+        {
+            await CreateGDKeyHandler.HandleAsync(ctx);
+        });
+    }
+
+    static void AssignGameServerHandlers(WebApplication app)
+    {
+        app.MapGet("/web/noticeBannerPage.nhn", async ctx =>
+        {
+            await WebNoticeBannerPageHandler.HandleAsync(ctx);
+        });
+        app.MapGet("/web/viewpage.nhn", async ctx =>
+        {
+            await WebViewPageHandler.HandleAsync(ctx);
+        });
+        app.MapPost("/init.nhn", async ctx =>
+        {
+            await InitHandler.HandleAsync(ctx);
+        });
+        app.MapPost("/getMaster.nhn", async ctx =>
+        {
+            await GetMasterHandler.HandleAsync(ctx);
+        });
+        app.MapPost("/createUser.nhn", async ctx =>
+        {
+            await CreateUserHandler.HandleAsync(ctx);
+        });
+        app.MapPost("/getGdkeyAccounts.nhn", async ctx =>
+        {
+            await GetGdkeyAccountsHandler.HandleAsync(ctx);
+        });
+        app.MapPost("/updateTutorialFlg.nhn", async ctx =>
+        {
+            await UpdateTutorialFlagHandler.HandleAsync(ctx);
+        });
+        app.MapPost("/getL5idStatus.nhn", async ctx =>
+        {
+            await GetL5IDStatusHandler.HandleAsync(ctx);
+        });
+        app.MapPost("/updateProfile.nhn", async ctx =>
+        {
+            await UpdateProfileHandler.HandleAsync(ctx);
+        });
+        app.MapPost("/deleteUser.nhn", async ctx =>
+        {
+            await DeleteUserHandler.HandleAsync(ctx);
+        });
+        app.MapPost("/userInfoRefresh.nhn", async ctx =>
+        {
+            await UserInfoRefreshHandler.HandleAsync(ctx);
+        });
+        app.MapPost("/userStageRanking.nhn", async ctx =>
+        {
+            await UserStageRankingHandler.HandleAsync(ctx);
+        });
+        app.MapPost("/login.nhn", async ctx =>
+        {
+            await LoginHandler.HandleAsync(ctx);
+        });
+        app.MapPost("/buyHitodama.nhn", async ctx =>
+        {
+            await BuyHitodamaHandler.HandleAsync(ctx);
+        });
+        app.MapPost("/initBilling.nhn", async ctx =>
+        {
+            await InitBillingHandler.HandleAsync(ctx);
+        });
+        app.MapPost("/gameStart.nhn", async ctx =>
+        {
+            await GameStartHandler.HandleAsync(ctx);
+        });
+        app.MapPost("/deckEdit.nhn", async ctx =>
+        {
+            await DeckEditHandler.HandleAsync(ctx);
+        });
+        app.MapPost("/gameEnd.nhn", async ctx =>
+        {
+            await GameEndHandler.HandleAsync(ctx);
+        });
+        app.MapPost("/rename.nhn", async ctx =>
+        {
+            await RenameHandler.HandleAsync(ctx);
+        });
+        app.MapPost("/gameUseItem.nhn", async ctx =>
+        {
+            await GameUseItemHandler.HandleAsync(ctx);
+        });
+        app.MapPost("/gameRetire.nhn", async ctx =>
+        {
+            await GameRetireHandler.HandleAsync(ctx);
+        });
+        app.MapPost("/gameContinue.nhn", async ctx =>
+        {
+            await GameContinueHandler.HandleAsync(ctx);
+        });
+        app.MapPost("/loginStamp.nhn", async ctx =>
+        {
+            await LoginStampHandler.HandleAsync(ctx);
+        });
+        app.MapPost("/initGacha.nhn", async ctx =>
+        {
+            await InitGachaHandler.HandleAsync(ctx);
+        });
+        app.MapPost("/executeGacha.nhn", async ctx =>
+        {
+            await ExecuteGachaHandler.HandleAsync(ctx);
+        });
+        app.MapPost("/friend.nhn", async ctx =>
+        {
+            await FriendsHandler.HandleAsync(ctx);
+        });
+        app.MapPost("/initCollectMenu.nhn", async ctx =>
+        {
+            await InitCollectMenuHandler.HandleAsync(ctx);
+        });
+        app.MapPost("/initGoku.nhn", async ctx =>
+        {
+            await InitGokuHandler.HandleAsync(ctx);
+        });
+        app.MapPost("/updateGokuStory.nhn", async ctx =>
+        {
+            await UpdateGokuStoryHandler.HandleAsync(ctx);
+        });
+        app.MapPost("/friendSearch.nhn", async ctx =>
+        {
+            await FriendSearchHandler.HandleAsync(ctx);
+        });
+        app.MapPost("/friendRequest.nhn", async ctx =>
+        {
+            await FriendRequestHandler.HandleAsync(ctx);
+        });
+        app.MapPost("/friendRequestDelete.nhn", async ctx =>
+        {
+            await FriendRequestDeleteHandler.HandleAsync(ctx);
+        });
+        app.MapPost("/friendRequestAccept.nhn", async ctx =>
+        {
+            await FriendRequestAcceptHandler.HandleAsync(ctx);
+        });
+        app.MapPost("/initCrystal.nhn", async ctx =>
+        {
+            await InitCrystalHandler.HandleAsync(ctx);
+        });
+        app.MapPost("/updateGokuMenu.nhn", async ctx =>
+        {
+            await UpdateGokuMenuHandler.HandleAsync(ctx);
+        });
+        app.MapPost("/updateCrystalMenu.nhn", async ctx =>
+        {
+            await UpdateCrystalMenuHandler.HandleAsync(ctx);
+        });
+        app.MapPost("/friendDelete.nhn", async ctx =>
+        {
+            await FriendDeleteHandler.HandleAsync(ctx);
+        });
+        app.MapPost("/getPresentBox.nhn", async ctx =>
+        {
+            await GetPresentBoxHandler.HandleAsync(ctx);
+        });
+        app.MapPost("/getRanking.nhn", async ctx =>
+        {
+            await GetRankingHandler.HandleAsync(ctx);
+        });
+    }
+
+    //Assigns all other, unknown request paths
+    static void AssignDefault(WebApplication app)
+    {
+        app.MapFallback(async context =>
+        {
+            await DefaultHandler.HandleAsync(context);
+        });
+    }
+
+}
