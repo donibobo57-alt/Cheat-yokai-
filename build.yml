@@ -1,0 +1,801 @@
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Creer le projet
+        run: |
+          mkdir -p bulle/app/src/main/java/com/bulle/menu
+          cat > bulle/settings.gradle <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "BulleMenu"
+          include ':app'
+          EOF
+          cat > bulle/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application' version '8.5.2' apply false
+          }
+          EOF
+          cat > bulle/gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8
+          android.nonTransitiveRClass=true
+          EOF
+          cat > bulle/app/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'com.bulle.menu'
+              compileSdk 34
+
+              defaultConfig {
+                  applicationId "com.bulle.menu"
+                  minSdk 26
+                  targetSdk 34
+                  versionCode 1
+                  versionName "1.0"
+              }
+
+              buildTypes {
+                  release {
+                      minifyEnabled false
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+          EOF
+          cat > bulle/app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+              <uses-permission android:name="android.permission.INTERNET" />
+
+              <application
+                  android:allowBackup="false"
+                  android:usesCleartextTraffic="true"
+                  android:label="Bulle Menu"
+                  android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+                  <activity
+                      android:name=".IconPickerActivity"
+                      android:exported="false"
+                      android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+                  <activity
+                      android:name=".CurrencyActivity"
+                      android:exported="false"
+                      android:windowSoftInputMode="adjustResize" />
+
+                  <service
+                      android:name=".FloatingService"
+                      android:exported="false" />
+              </application>
+          </manifest>
+          EOF
+          cat > bulle/app/src/main/java/com/bulle/menu/MainActivity.java <<'EOF'
+          package com.bulle.menu;
+
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.provider.Settings;
+          import android.view.Gravity;
+          import android.widget.Button;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
+          import android.widget.Toast;
+
+          public class MainActivity extends Activity {
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  int pad = (int) (24 * getResources().getDisplayMetrics().density);
+
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setGravity(Gravity.CENTER);
+                  root.setPadding(pad, pad, pad, pad);
+
+                  TextView title = new TextView(this);
+                  title.setText("Bulle Menu");
+                  title.setTextSize(26);
+                  title.setGravity(Gravity.CENTER);
+                  root.addView(title);
+
+                  TextView info = new TextView(this);
+                  info.setText("Démarre la bulle, puis touche-la pour ouvrir le menu "
+                          + "et personnaliser la couleur, le fond et l'icône.");
+                  info.setGravity(Gravity.CENTER);
+                  info.setPadding(0, pad / 2, 0, pad);
+                  root.addView(info);
+
+                  Button start = new Button(this);
+                  start.setText("Démarrer la bulle");
+                  start.setOnClickListener(v -> startBubble());
+                  root.addView(start);
+
+                  Button stop = new Button(this);
+                  stop.setText("Arrêter la bulle");
+                  stop.setOnClickListener(v -> stopService(new Intent(this, FloatingService.class)));
+                  root.addView(stop);
+
+                  setContentView(root);
+              }
+
+              private void startBubble() {
+                  if (!Settings.canDrawOverlays(this)) {
+                      Toast.makeText(this,
+                              "Autorise « Afficher par-dessus les autres applis », puis reviens.",
+                              Toast.LENGTH_LONG).show();
+                      startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                              Uri.parse("package:" + getPackageName())));
+                      return;
+                  }
+                  startService(new Intent(this, FloatingService.class));
+                  moveTaskToBack(true);
+              }
+          }
+          EOF
+          cat > bulle/app/src/main/java/com/bulle/menu/IconPickerActivity.java <<'EOF'
+          package com.bulle.menu;
+
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.graphics.Bitmap;
+          import android.graphics.BitmapFactory;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.widget.Toast;
+
+          import java.io.File;
+          import java.io.FileOutputStream;
+          import java.io.IOException;
+          import java.io.InputStream;
+
+          /** Activité invisible : ouvre le sélecteur d'images et enregistre l'icône de la bulle. */
+          public class IconPickerActivity extends Activity {
+
+              private static final int REQ_PICK = 42;
+              static final String ICON_FILE = "bubble_icon.png";
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  if (savedInstanceState != null) {
+                      return; // recréation (rotation) : le sélecteur est déjà ouvert
+                  }
+                  Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                  i.addCategory(Intent.CATEGORY_OPENABLE);
+                  i.setType("image/*");
+                  try {
+                      startActivityForResult(i, REQ_PICK);
+                  } catch (Exception e) {
+                      Toast.makeText(this, "Aucun sélecteur d'images disponible", Toast.LENGTH_LONG).show();
+                      finish();
+                  }
+              }
+
+              @Override
+              protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+                  super.onActivityResult(requestCode, resultCode, data);
+                  if (requestCode == REQ_PICK && resultCode == RESULT_OK
+                          && data != null && data.getData() != null) {
+                      try {
+                          saveIcon(data.getData());
+                          startService(new Intent(this, FloatingService.class)
+                                  .setAction(FloatingService.ACTION_REFRESH));
+                      } catch (Exception e) {
+                          Toast.makeText(this, "Image illisible", Toast.LENGTH_LONG).show();
+                      }
+                  }
+                  finish();
+              }
+
+              private void saveIcon(Uri uri) throws IOException {
+                  BitmapFactory.Options bounds = new BitmapFactory.Options();
+                  bounds.inJustDecodeBounds = true;
+                  try (InputStream in = getContentResolver().openInputStream(uri)) {
+                      BitmapFactory.decodeStream(in, null, bounds);
+                  }
+                  int sample = 1;
+                  while (bounds.outWidth / sample > 512 || bounds.outHeight / sample > 512) {
+                      sample *= 2;
+                  }
+                  BitmapFactory.Options opts = new BitmapFactory.Options();
+                  opts.inSampleSize = sample;
+                  Bitmap bmp;
+                  try (InputStream in = getContentResolver().openInputStream(uri)) {
+                      bmp = BitmapFactory.decodeStream(in, null, opts);
+                  }
+                  if (bmp == null) {
+                      throw new IOException("decode failed");
+                  }
+                  int side = Math.min(bmp.getWidth(), bmp.getHeight());
+                  Bitmap square = Bitmap.createBitmap(bmp,
+                          (bmp.getWidth() - side) / 2, (bmp.getHeight() - side) / 2, side, side);
+                  Bitmap out = Bitmap.createScaledBitmap(square, 192, 192, true);
+                  try (FileOutputStream fo = new FileOutputStream(new File(getFilesDir(), ICON_FILE))) {
+                      out.compress(Bitmap.CompressFormat.PNG, 100, fo);
+                  }
+              }
+          }
+          EOF
+          cat > bulle/app/src/main/java/com/bulle/menu/FloatingService.java <<'EOF'
+          package com.bulle.menu;
+
+          import android.app.Service;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.graphics.Bitmap;
+          import android.graphics.BitmapFactory;
+          import android.graphics.Color;
+          import android.graphics.Outline;
+          import android.graphics.PixelFormat;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.GradientDrawable;
+          import android.os.IBinder;
+          import android.provider.Settings;
+          import android.util.DisplayMetrics;
+          import android.view.Gravity;
+          import android.view.MotionEvent;
+          import android.view.View;
+          import android.view.ViewConfiguration;
+          import android.view.ViewGroup;
+          import android.view.ViewOutlineProvider;
+          import android.view.WindowManager;
+          import android.widget.ImageView;
+          import android.widget.LinearLayout;
+          import android.widget.ScrollView;
+          import android.widget.TextView;
+
+          import java.io.File;
+
+          /** Bulle flottante + menu personnalisable (couleur, fond, icône). */
+          public class FloatingService extends Service {
+
+              public static final String ACTION_REFRESH = "com.bulle.menu.REFRESH";
+
+              private static final String PREFS = "bulle_prefs";
+              private static final String KEY_ACCENT = "accent";
+              private static final String KEY_BG = "bg";
+
+              private static final int DEFAULT_ACCENT = 0xFF6C5CE7;
+              private static final int DEFAULT_BG = 0xFF1E1E2E;
+
+              private static final int[] ACCENTS = {
+                      0xFF6C5CE7, 0xFF0984E3, 0xFF00B894, 0xFFFDCB6E,
+                      0xFFE17055, 0xFFD63031, 0xFFE84393, 0xFF2D3436
+              };
+              private static final int[] BACKGROUNDS = {
+                      0xFF1E1E2E, 0xFF000000, 0xFF2D3436, 0xFF0B3D91,
+                      0xFF1B4332, 0xFF4A1942, 0xFFFFFFFF, 0xFFF1F2F6
+              };
+
+              private WindowManager wm;
+              private SharedPreferences prefs;
+              private ImageView bubble;
+              private WindowManager.LayoutParams bubbleLp;
+              private View panel;
+              private boolean bubbleAdded = false;
+
+              @Override
+              public void onCreate() {
+                  super.onCreate();
+                  if (!Settings.canDrawOverlays(this)) {
+                      stopSelf();
+                      return;
+                  }
+                  wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+                  prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+                  createBubble();
+              }
+
+              @Override
+              public int onStartCommand(Intent intent, int flags, int startId) {
+                  if (intent != null && ACTION_REFRESH.equals(intent.getAction()) && bubbleAdded) {
+                      applyBubbleStyle();
+                  }
+                  return START_STICKY;
+              }
+
+              @Override
+              public IBinder onBind(Intent intent) {
+                  return null;
+              }
+
+              @Override
+              public void onDestroy() {
+                  hidePanel();
+                  if (bubbleAdded) {
+                      try {
+                          wm.removeView(bubble);
+                      } catch (Exception ignored) {
+                      }
+                      bubbleAdded = false;
+                  }
+                  super.onDestroy();
+              }
+
+              // ---------------------------------------------------------------- bulle
+
+              private void createBubble() {
+                  int size = dp(56);
+                  bubble = new ImageView(this);
+                  bubble.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                  bubble.setElevation(dp(6));
+                  bubble.setClipToOutline(true);
+                  bubble.setOutlineProvider(new ViewOutlineProvider() {
+                      @Override
+                      public void getOutline(View view, Outline outline) {
+                          outline.setOval(0, 0, view.getWidth(), view.getHeight());
+                      }
+                  });
+
+                  bubbleLp = new WindowManager.LayoutParams(
+                          size, size,
+                          WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                          WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                          PixelFormat.TRANSLUCENT);
+                  bubbleLp.gravity = Gravity.TOP | Gravity.START;
+                  bubbleLp.x = dp(12);
+                  bubbleLp.y = dp(200);
+
+                  final int slop = ViewConfiguration.get(this).getScaledTouchSlop();
+                  bubble.setOnTouchListener(new View.OnTouchListener() {
+                      private int startX, startY;
+                      private float touchX, touchY;
+                      private boolean moved;
+
+                      @Override
+                      public boolean onTouch(View v, MotionEvent e) {
+                          switch (e.getAction()) {
+                              case MotionEvent.ACTION_DOWN:
+                                  startX = bubbleLp.x;
+                                  startY = bubbleLp.y;
+                                  touchX = e.getRawX();
+                                  touchY = e.getRawY();
+                                  moved = false;
+                                  return true;
+                              case MotionEvent.ACTION_MOVE:
+                                  float dx = e.getRawX() - touchX;
+                                  float dy = e.getRawY() - touchY;
+                                  if (!moved && Math.hypot(dx, dy) > slop) {
+                                      moved = true;
+                                  }
+                                  if (moved) {
+                                      bubbleLp.x = startX + (int) dx;
+                                      bubbleLp.y = startY + (int) dy;
+                                      wm.updateViewLayout(bubble, bubbleLp);
+                                  }
+                                  return true;
+                              case MotionEvent.ACTION_UP:
+                                  if (!moved) {
+                                      togglePanel();
+                                  }
+                                  return true;
+                              default:
+                                  return false;
+                          }
+                      }
+                  });
+
+                  applyBubbleStyle();
+                  wm.addView(bubble, bubbleLp);
+                  bubbleAdded = true;
+              }
+
+              private void applyBubbleStyle() {
+                  int accent = prefs.getInt(KEY_ACCENT, DEFAULT_ACCENT);
+                  GradientDrawable bg = new GradientDrawable();
+                  bg.setShape(GradientDrawable.OVAL);
+                  bg.setColor(accent);
+                  bubble.setBackground(bg);
+
+                  File f = new File(getFilesDir(), IconPickerActivity.ICON_FILE);
+                  Bitmap bmp = f.exists() ? BitmapFactory.decodeFile(f.getAbsolutePath()) : null;
+                  if (bmp != null) {
+                      bubble.setPadding(0, 0, 0, 0);
+                      bubble.clearColorFilter();
+                      bubble.setImageBitmap(bmp);
+                  } else {
+                      int p = dp(14);
+                      bubble.setPadding(p, p, p, p);
+                      bubble.setImageResource(android.R.drawable.ic_menu_preferences);
+                      bubble.setColorFilter(isLight(accent) ? 0xFF111111 : Color.WHITE);
+                  }
+              }
+
+              // ----------------------------------------------------------------- menu
+
+              private void togglePanel() {
+                  if (panel != null) {
+                      hidePanel();
+                  } else {
+                      showPanel();
+                  }
+              }
+
+              private void hidePanel() {
+                  if (panel != null) {
+                      try {
+                          wm.removeView(panel);
+                      } catch (Exception ignored) {
+                      }
+                      panel = null;
+                  }
+              }
+
+              private void showPanel() {
+                  hidePanel();
+
+                  final int accent = prefs.getInt(KEY_ACCENT, DEFAULT_ACCENT);
+                  final int bg = prefs.getInt(KEY_BG, DEFAULT_BG);
+                  final int text = isLight(bg) ? 0xFF111111 : 0xFFFFFFFF;
+
+                  LinearLayout content = new LinearLayout(this);
+                  content.setOrientation(LinearLayout.VERTICAL);
+                  content.setPadding(dp(16), dp(14), dp(16), dp(16));
+
+                  TextView title = new TextView(this);
+                  title.setText("Menu");
+                  title.setTextSize(20);
+                  title.setTypeface(null, Typeface.BOLD);
+                  title.setTextColor(text);
+                  content.addView(title);
+
+                  View bar = new View(this);
+                  bar.setBackgroundColor(accent);
+                  LinearLayout.LayoutParams barLp =
+                          new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3));
+                  barLp.topMargin = dp(6);
+                  bar.setLayoutParams(barLp);
+                  content.addView(bar);
+
+                  content.addView(sectionLabel("Couleur du menu", text));
+                  addSwatchRows(content, ACCENTS, KEY_ACCENT, accent, text);
+
+                  content.addView(sectionLabel("Fond du menu", text));
+                  addSwatchRows(content, BACKGROUNDS, KEY_BG, bg, text);
+
+                  content.addView(sectionLabel("Icône de la bulle", text));
+                  content.addView(button("Choisir une image", accent, () -> {
+                      hidePanel();
+                      Intent i = new Intent(this, IconPickerActivity.class);
+                      i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                      startActivity(i);
+                  }));
+                  content.addView(button("Icône par défaut", 0xFF666666, () -> {
+                      new File(getFilesDir(), IconPickerActivity.ICON_FILE).delete();
+                      applyBubbleStyle();
+                  }));
+
+                  content.addView(sectionLabel("Serveur", text));
+                  content.addView(button("Monnaie", accent, () -> {
+                      hidePanel();
+                      Intent i = new Intent(this, CurrencyActivity.class);
+                      i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                      startActivity(i);
+                  }));
+
+                  content.addView(button("Fermer", 0xFF666666, this::hidePanel));
+
+                  ScrollView scroll = new ScrollView(this);
+                  GradientDrawable shape = new GradientDrawable();
+                  shape.setColor(bg);
+                  shape.setCornerRadius(dp(18));
+                  shape.setStroke(dp(2), accent);
+                  scroll.setBackground(shape);
+                  scroll.addView(content);
+
+                  DisplayMetrics dm = getResources().getDisplayMetrics();
+                  int width = Math.min(dp(320), (int) (dm.widthPixels * 0.9f));
+                  int maxH = (int) (dm.heightPixels * 0.8f);
+                  content.measure(
+                          View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                          View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+                  int height = Math.min(content.getMeasuredHeight(), maxH);
+
+                  WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                          width, height,
+                          WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                          WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                          PixelFormat.TRANSLUCENT);
+                  lp.gravity = Gravity.CENTER;
+
+                  panel = scroll;
+                  wm.addView(panel, lp);
+              }
+
+              private TextView sectionLabel(String label, int textColor) {
+                  TextView t = new TextView(this);
+                  t.setText(label);
+                  t.setTextSize(14);
+                  t.setTextColor(textColor);
+                  t.setAlpha(0.8f);
+                  t.setPadding(0, dp(14), 0, dp(4));
+                  return t;
+              }
+
+              private void addSwatchRows(LinearLayout parent, int[] colors, String key,
+                                         int current, int textColor) {
+                  LinearLayout row = null;
+                  for (int i = 0; i < colors.length; i++) {
+                      if (i % 4 == 0) {
+                          row = new LinearLayout(this);
+                          row.setOrientation(LinearLayout.HORIZONTAL);
+                          parent.addView(row);
+                      }
+                      row.addView(swatch(colors[i], key, colors[i] == current, textColor));
+                  }
+              }
+
+              private View swatch(final int color, final String key, boolean selected, int textColor) {
+                  View v = new View(this);
+                  GradientDrawable d = new GradientDrawable();
+                  d.setShape(GradientDrawable.OVAL);
+                  d.setColor(color);
+                  d.setStroke(dp(selected ? 3 : 1), selected ? textColor : 0x55888888);
+                  v.setBackground(d);
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(36), dp(36));
+                  lp.setMargins(dp(6), dp(6), dp(6), dp(6));
+                  v.setLayoutParams(lp);
+                  v.setOnClickListener(view -> {
+                      prefs.edit().putInt(key, color).apply();
+                      applyBubbleStyle();
+                      showPanel();
+                  });
+                  return v;
+              }
+
+              private TextView button(String label, int fill, final Runnable action) {
+                  TextView b = new TextView(this);
+                  b.setText(label);
+                  b.setGravity(Gravity.CENTER);
+                  b.setTextSize(14);
+                  b.setTypeface(null, Typeface.BOLD);
+                  b.setTextColor(isLight(fill) ? 0xFF111111 : 0xFFFFFFFF);
+                  GradientDrawable d = new GradientDrawable();
+                  d.setColor(fill);
+                  d.setCornerRadius(dp(12));
+                  b.setBackground(d);
+                  b.setPadding(dp(12), dp(10), dp(12), dp(10));
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                  lp.topMargin = dp(8);
+                  b.setLayoutParams(lp);
+                  b.setOnClickListener(v -> action.run());
+                  return b;
+              }
+
+              // -------------------------------------------------------------- outils
+
+              private int dp(float v) {
+                  return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
+              }
+
+              private static boolean isLight(int color) {
+                  int lum = (299 * Color.red(color) + 587 * Color.green(color)
+                          + 114 * Color.blue(color)) / 1000;
+                  return lum > 150;
+              }
+          }
+          EOF
+          cat > bulle/app/src/main/java/com/bulle/menu/CurrencyActivity.java <<'EOF'
+          package com.bulle.menu;
+
+          import android.app.Activity;
+          import android.content.SharedPreferences;
+          import android.os.Bundle;
+          import android.text.InputType;
+          import android.view.WindowManager;
+          import android.widget.ArrayAdapter;
+          import android.widget.Button;
+          import android.widget.EditText;
+          import android.widget.LinearLayout;
+          import android.widget.ScrollView;
+          import android.widget.Spinner;
+          import android.widget.TextView;
+
+          import org.json.JSONObject;
+
+          import java.io.ByteArrayOutputStream;
+          import java.io.InputStream;
+          import java.io.OutputStream;
+          import java.net.HttpURLConnection;
+          import java.net.URL;
+          import java.nio.charset.StandardCharsets;
+
+          /** Écran « Monnaie » : envoie la valeur choisie au serveur Puniemu (route /admin/setUserData). */
+          public class CurrencyActivity extends Activity {
+
+              private static final String[] LABELS = {
+                      "Y-Money", "Énergie (hitodama)", "Énergie gratuite", "Points médaille"
+              };
+              private static final String[] FIELDS = {
+                      "ymoney", "hitodama", "freeHitodama", "medalPoint"
+              };
+
+              private SharedPreferences prefs;
+              private EditText url, key, code, amount;
+              private Spinner type;
+              private TextView output;
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+                  prefs = getSharedPreferences("bulle_server", MODE_PRIVATE);
+
+                  int pad = (int) (20 * getResources().getDisplayMetrics().density);
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setPadding(pad, pad, pad, pad);
+
+                  TextView title = new TextView(this);
+                  title.setText("Monnaie");
+                  title.setTextSize(24);
+                  root.addView(title);
+
+                  url = field(root, "Adresse du serveur (ex: http://192.168.1.10:5000)",
+                          InputType.TYPE_TEXT_VARIATION_URI);
+                  key = field(root, "Mot de passe admin (AdminKey)",
+                          InputType.TYPE_TEXT_VARIATION_PASSWORD);
+                  code = field(root, "Ton code ami (dans le profil du jeu)", 0);
+
+                  type = new Spinner(this);
+                  type.setAdapter(new ArrayAdapter<>(this,
+                          android.R.layout.simple_spinner_dropdown_item, LABELS));
+                  root.addView(type);
+
+                  amount = field(root, "Nombre voulu (ex: 99999)", 0);
+                  amount.setInputType(InputType.TYPE_CLASS_NUMBER);
+
+                  Button send = new Button(this);
+                  send.setText("Appliquer");
+                  send.setOnClickListener(v -> call(true));
+                  root.addView(send);
+
+                  Button read = new Button(this);
+                  read.setText("Voir mes valeurs actuelles");
+                  read.setOnClickListener(v -> call(false));
+                  root.addView(read);
+
+                  output = new TextView(this);
+                  output.setPadding(0, pad / 2, 0, 0);
+                  output.setTextIsSelectable(true);
+                  root.addView(output);
+
+                  url.setText(prefs.getString("url", ""));
+                  key.setText(prefs.getString("key", ""));
+                  code.setText(prefs.getString("code", ""));
+                  type.setSelection(prefs.getInt("type", 0));
+
+                  ScrollView scroll = new ScrollView(this);
+                  scroll.addView(root);
+                  setContentView(scroll);
+              }
+
+              private EditText field(LinearLayout parent, String hint, int variation) {
+                  EditText e = new EditText(this);
+                  e.setHint(hint);
+                  e.setSingleLine(true);
+                  if (variation != 0) {
+                      e.setInputType(InputType.TYPE_CLASS_TEXT | variation);
+                  }
+                  parent.addView(e);
+                  return e;
+              }
+
+              private void call(boolean apply) {
+                  final String base = url.getText().toString().trim().replaceAll("/+$", "");
+                  final String k = key.getText().toString();
+                  final String c = code.getText().toString().trim();
+                  final int t = type.getSelectedItemPosition();
+                  final String a = amount.getText().toString().trim();
+
+                  if (base.isEmpty() || c.isEmpty()) {
+                      output.setText("Renseigne l'adresse du serveur et ton code ami.");
+                      return;
+                  }
+                  if (!base.startsWith("http://") && !base.startsWith("https://")) {
+                      output.setText("L'adresse doit commencer par http:// ou https://");
+                      return;
+                  }
+                  if (apply && (a.isEmpty() || a.length() > 9)) {
+                      output.setText("Entre un nombre (9 chiffres maximum).");
+                      return;
+                  }
+
+                  prefs.edit().putString("url", base).putString("key", k)
+                          .putString("code", c).putInt("type", t).apply();
+                  output.setText("Envoi en cours…");
+
+                  new Thread(() -> {
+                      String result;
+                      try {
+                          JSONObject body = new JSONObject();
+                          body.put("key", k);
+                          body.put("characterId", c);
+                          if (apply) {
+                              body.put(FIELDS[t], Long.parseLong(a));
+                          }
+                          HttpURLConnection conn =
+                                  (HttpURLConnection) new URL(base + "/admin/setUserData").openConnection();
+                          conn.setRequestMethod("POST");
+                          conn.setConnectTimeout(8000);
+                          conn.setReadTimeout(15000);
+                          conn.setDoOutput(true);
+                          conn.setRequestProperty("Content-Type", "application/json");
+                          try (OutputStream os = conn.getOutputStream()) {
+                              os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+                          }
+                          int status = conn.getResponseCode();
+                          InputStream is = status >= 400 ? conn.getErrorStream() : conn.getInputStream();
+                          String text = is == null ? "" : read(is);
+                          result = "HTTP " + status + "\n" + text;
+                      } catch (Exception e) {
+                          result = "Erreur : " + e.getMessage();
+                      }
+                      final String r = result;
+                      runOnUiThread(() -> output.setText(r));
+                  }).start();
+              }
+
+              private static String read(InputStream is) throws java.io.IOException {
+                  ByteArrayOutputStream out = new ByteArrayOutputStream();
+                  byte[] buf = new byte[4096];
+                  int n;
+                  while ((n = is.read(buf)) > 0) {
+                      out.write(buf, 0, n);
+                  }
+                  return out.toString("UTF-8");
+              }
+          }
+          EOF
+      - name: Compiler
+        working-directory: bulle
+        run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BulleMenu-APK
+          path: bulle/app/build/outputs/apk/debug/*.apk
